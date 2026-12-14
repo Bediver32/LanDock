@@ -1,6 +1,6 @@
 {
   "name": "landock",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "private": true,
   "scripts": {"tauri":"tauri"},
   "devDependencies": {"@tauri-apps/cli":"^2.0.0"}

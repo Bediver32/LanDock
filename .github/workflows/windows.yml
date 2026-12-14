@@ -27,6 +27,16 @@ jobs:
           $errors = $null
           $null = [System.Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText((Resolve-Path 'src-tauri/src/server.ps1').Path,[Text.Encoding]::UTF8),[ref]$tokens,[ref]$errors)
           if ($errors.Count) { $errors | Format-List; throw 'PowerShell syntax check failed' }
+      - name: Prepare verified SFTPGo engine
+        shell: powershell
+        run: ./scripts/prepare-engine.ps1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test real SFTP handshake and file transfer
+        run: |
+          python -m pip install paramiko bcrypt
+          python tests/engine_smoke.py src-tauri/engine/sftpgo.exe
       - name: Build application
         run: npm run tauri build -- --target x86_64-pc-windows-msvc --bundles nsis
       - uses: actions/upload-artifact@v4

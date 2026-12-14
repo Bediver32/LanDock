@@ -17,7 +17,7 @@ function render() {
   if (!state) return;
   const s=state.settings;
   $("server-state").textContent = state.running ? (state.managed ? "Сервер запущен" : "Сторонний сервер запущен") : state.configured ? "Сервер остановлен" : "Требуется настройка";
-  $("server-note").textContent = !state.admin ? "Запусти LanDock от имени администратора." : !state.managed && state.installed ? "Обнаружен сторонний OpenSSH. LanDock не будет менять его настройки." : state.running ? "Служба Windows работает. Проверь подключение по SFTP." : "Настрой сервер перед подключением устройств.";
+  $("server-note").textContent = state.running ? "SFTPGo работает. Проверь подключение с другого устройства." : !state.configured ? (state.admin ? "Настрой сервер и новый пароль." : "Открой от имени администратора для первой настройки.") : state.admin ? "Закрой и открой LanDock обычным способом, без администратора, чтобы запустить сервер." : "Независимый сервер готов к запуску.";
   $("ip-display").textContent = s?.ip || "—";
   $("port-display").textContent = s?.port || "—";
   $("uri").textContent = s ? `sftp://${s.ip}:${s.port}` : "—";
@@ -41,25 +41,23 @@ function render() {
   $("initial-password").required=!state.configured;
   $("consent").required=!state.configured;
   $("save").textContent=state.configured?"Сохранить настройки":"Настроить сервер";
-  $("auto").checked=state.auto;
   updateDisabled();
 }
 function updateDisabled(){
   const ready=!!state?.configured && !!state?.managed;
   const admin=!!state?.admin;
   $("refresh").disabled=busy;
-  $("start").disabled=busy||!admin||!ready||state.running;
-  $("stop").disabled=busy||!admin||!ready||!state.running;
+  $("start").disabled=busy||admin||!ready||state.running;
+  $("stop").disabled=busy||!ready||!state.running;
   $("save").disabled=busy||!admin||(!state?.managed&&!!state?.installed)||!!state?.running||!$("ip").value;
-  $("open").disabled=busy||!admin||!ready;
+  $("open").disabled=busy||!ready;
   $("copy").disabled=busy||!ready;
-  $("password-button").disabled=busy||!admin||!ready;
-  $("auto").disabled=busy||!admin||!ready;
-  $("load-logs").disabled=busy||!admin||!ready;
+  $("password-button").disabled=busy||!ready||state.running;
+  $("load-logs").disabled=busy||!ready;
 }
 async function operation(action,payload={},success=""){
   if(busy)return;
-  busy=true;updateDisabled();notice(action==="setup"?"Устанавливаем и настраиваем OpenSSH. Это может занять несколько минут…":"Выполняется операция…");
+  busy=true;updateDisabled();notice(action==="setup"?"Настраиваем независимый сервер и брандмауэр…":"Выполняется операция…");
   try{
     const result=await call(action,payload);
     if(action==="logs"){
@@ -73,14 +71,13 @@ async function operation(action,payload={},success=""){
 }
 document.querySelectorAll(".nav").forEach(n=>n.addEventListener("click",()=>page(n.dataset.page)));
 $("refresh").addEventListener("click",()=>operation("status"));
-$("start").addEventListener("click",()=>operation("start",{},"Служба запущена. Проверь соединение с другого устройства."));
+$("start").addEventListener("click",()=>operation("start",{},"SFTPGo запущен. Проверь соединение с другого устройства."));
 $("stop").addEventListener("click",()=>operation("stop",{},"Сервер остановлен."));
 $("copy").addEventListener("click",async()=>{try{await navigator.clipboard.writeText($("uri").textContent);notice("Адрес скопирован.");}catch{notice("Не удалось скопировать. Выдели адрес вручную.",true);}});
 $("open").addEventListener("click",()=>operation("open_folder"));
 $("ip").addEventListener("change",updateDisabled);
-$("config-form").addEventListener("submit",async e=>{e.preventDefault();if(!state)return;const payload={ip:$("ip").value,port:Number($("port").value),mode:$("mode").value};const action=state.configured?"save":"setup";if(action==="setup"){if(!$("consent").checked)return;payload.password=$("initial-password").value;$("initial-password").value="";$("consent").checked=false;}await operation(action,payload,"Настройки сохранены.");});
+$("config-form").addEventListener("submit",async e=>{e.preventDefault();if(!state)return;const payload={ip:$("ip").value,port:Number($("port").value),mode:$("mode").value};const action=state.configured?"save":"setup";if(action==="setup"){if(!$("consent").checked)return;payload.password=$("initial-password").value;$("initial-password").value="";$("consent").checked=false;}await operation(action,payload,action==="setup"?"Настройки сохранены. Закрой LanDock и открой обычным способом, без прав администратора.":"Настройки сохранены.");});
 $("password-form").addEventListener("submit",async e=>{e.preventDefault();const password=$("new-password").value;$("new-password").value="";await operation("password",{password},"Пароль изменен.");});
-$("auto").addEventListener("change",()=>operation("autostart",{enabled:$("auto").checked},"Настройка автозапуска сохранена."));
 $("load-logs").addEventListener("click",()=>operation("logs"));
 $("theme").addEventListener("click",()=>{const t=document.documentElement.dataset.theme==="dark"?"light":"dark";document.documentElement.dataset.theme=t;try{localStorage.setItem("theme",t);}catch{}});
 try{document.documentElement.dataset.theme=localStorage.getItem("theme")||"light";}catch{}

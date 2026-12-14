@@ -2,19 +2,33 @@
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
+use tauri::Manager;
 use std::io::Write;
 use std::process::{Command, Stdio};
 
 #[tauri::command]
-async fn control(action: String, payload: Value) -> Result<Value, String> {
+async fn control(app: tauri::AppHandle, action: String, mut payload: Value) -> Result<Value, String> {
     if !matches!(action.as_str(), "status" | "setup" | "save" | "start" | "stop" | "password" | "autostart" | "logs" | "open_folder") {
         return Err("Неизвестная операция".into());
     }
-    tauri::async_runtime::spawn_blocking(move || run(action, payload)).await.map_err(|e| e.to_string())?
+    let engine = app.path().resolve("engine/sftpgo.exe", tauri::path::BaseDirectory::Resource).map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        if matches!(action.as_str(), "setup" | "password") {
+            let password = payload.get("password").and_then(Value::as_str).ok_or("Введите пароль")?;
+            if password.chars().count() < 12 || password.as_bytes().len() > 72 {
+                return Err("Пароль должен содержать от 12 символов и не более 72 байт.".into());
+            }
+            let hash = bcrypt::hash_with_result(password, 12).map_err(|e| e.to_string())?.format_for_version(bcrypt::Version::TwoA);
+            let obj = payload.as_object_mut().ok_or("Неверные параметры")?;
+            obj.remove("password");
+            obj.insert("password_hash".to_owned(), Value::String(hash));
+        }
+        run(action, payload, engine)
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[cfg(target_os = "windows")]
-fn run(action: String, payload: Value) -> Result<Value, String> {
+fn run(action: String, payload: Value, engine: std::path::PathBuf) -> Result<Value, String> {
     use std::os::windows::process::CommandExt;
     // Only the compiled-in script is decoded as code. JSON is read separately as data.
     // Passing the script through stdin avoids Windows' command-line length limit.
@@ -31,7 +45,7 @@ fn run(action: String, payload: Value) -> Result<Value, String> {
         .creation_flags(0x08000000)
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
         .spawn().map_err(|e| e.to_string())?;
-    let request = serde_json::to_vec(&json!({"action":action,"payload":payload})).map_err(|e| e.to_string())?;
+    let request = serde_json::to_vec(&json!({"action":action,"payload":payload,"engine":engine})).map_err(|e| e.to_string())?;
     {
         let mut input = child.stdin.take().ok_or("stdin недоступен")?;
         input.write_all(script.as_bytes()).map_err(|e| e.to_string())?;
@@ -51,7 +65,7 @@ fn run(action: String, payload: Value) -> Result<Value, String> {
 }
 
 #[cfg(not(target_os = "windows"))]
-fn run(_: String, _: Value) -> Result<Value, String> {
+fn run(_: String, _: Value, _: std::path::PathBuf) -> Result<Value, String> {
     Err("LanDock поддерживает только Windows 10/11.".into())
 }
 
