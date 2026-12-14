@@ -18,8 +18,8 @@ try {
     foreach ($file in @('sftpgo.exe','LICENSE.txt','NOTICE.txt')) {
         Copy-Item -LiteralPath (Join-Path $extract $file) -Destination $dest -Force
     }
-    & (Join-Path $dest 'sftpgo.exe') version
-    if ($LASTEXITCODE -ne 0) { throw 'SFTPGo executable failed version check.' }
+    & (Join-Path $dest 'sftpgo.exe') portable --help
+    if ($LASTEXITCODE -ne 0) { throw 'SFTPGo portable mode check failed.' }
 } finally {
     if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force }
 }
