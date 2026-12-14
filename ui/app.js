@@ -23,6 +23,7 @@ function render() {
   $("uri").textContent = s ? `sftp://${s.ip}:${s.port}` : "—";
   $("folder").textContent = state.folder || "—";
   $("account").textContent = state.account || "—";
+  $("ssh-version").textContent = state.serverVersion || "—";
   $("fingerprint").textContent = state.fingerprint || "—";
   $("access").textContent = s ? (s.mode === "read" ? "Только чтение" : "Чтение и запись") : "—";
   const prev = $("ip").value;

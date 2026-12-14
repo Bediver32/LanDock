@@ -9,7 +9,7 @@
     <button class="nav" data-page="settings"><span>⚙</span> Настройки</button>
     <button class="nav" data-page="logs"><span>▤</span> Журнал</button>
     <button class="nav" data-page="help"><span>?</span> Подключение</button>
-    <div class="bottom"><span class="indicator"></span> Только частная сеть <small>Windows · SFTP · v0.1</small><button id="theme" class="subtle">Переключить тему</button></div>
+    <div class="bottom"><span class="indicator"></span> Только частная сеть <small>Windows · SFTP · v0.1.1</small><button id="theme" class="subtle">Переключить тему</button></div>
   </aside>
   <main>
     <header><div><div class="eyebrow">LOCAL NETWORK / SERVER</div><h1 id="heading">Обзор сервера</h1></div><button class="secondary" id="refresh">↻ Обновить</button></header>
@@ -17,7 +17,7 @@
     <section id="dashboard" class="page">
       <div class="hero panel"><div><div class="eyebrow">СОСТОЯНИЕ СЕРВЕРА</div><h2 id="server-state">Проверка…</h2><p id="server-note">Проверяем службу Windows OpenSSH.</p></div><div class="actions"><button id="start" class="primary">Запустить</button><button id="stop" class="secondary">Остановить</button></div></div>
       <div class="cards"><div class="panel metric"><small>ПРОТОКОЛ</small><strong>SFTP</strong><span>Шифрованная передача</span></div><div class="panel metric"><small>АДРЕС В СЕТИ</small><strong id="ip-display">—</strong><span>IPv4 · Private</span></div><div class="panel metric"><small>ПОРТ</small><strong id="port-display">—</strong><span>TCP / SSH</span></div></div>
-      <div class="panel connection"><div><div class="eyebrow">ДАННЫЕ ПОДКЛЮЧЕНИЯ</div><h3>Подключение с другого устройства</h3></div><dl><dt>Адрес</dt><dd id="uri">—</dd><dt>Пользователь</dt><dd id="account">landock_sftp</dd><dt>Каталог</dt><dd id="folder">—</dd><dt>Права доступа</dt><dd id="access">—</dd><dt>Ключ ED25519</dt><dd id="fingerprint">—</dd></dl><div class="actions"><button class="secondary" id="copy">Копировать адрес</button><button class="secondary" id="open">Открыть папку</button></div></div>
+      <div class="panel connection"><div><div class="eyebrow">ДАННЫЕ ПОДКЛЮЧЕНИЯ</div><h3>Подключение с другого устройства</h3></div><dl><dt>Адрес</dt><dd id="uri">—</dd><dt>Пользователь</dt><dd id="account">landock_sftp</dd><dt>Каталог</dt><dd id="folder">—</dd><dt>Права доступа</dt><dd id="access">—</dd><dt>Версия OpenSSH</dt><dd id="ssh-version">—</dd><dt>Ключ ED25519</dt><dd id="fingerprint">—</dd></dl><div class="actions"><button class="secondary" id="copy">Копировать адрес</button><button class="secondary" id="open">Открыть папку</button></div></div>
     </section>
     <section id="settings" class="page" hidden>
       <div class="panel"><h3>Сеть и права доступа</h3><p>Выбери адрес Ethernet или Wi-Fi частной сети. Для доступа из интернета приложение не предназначено.</p>
@@ -27,7 +27,7 @@
       </div>
       <div class="panel"><h3>Учетная запись и автозапуск</h3><p>Учетная запись отдельная; пароль не записывается в настройки LanDock.</p><form id="password-form"><label>Новый пароль<input id="new-password" type="password" minlength="12" maxlength="127" required autocomplete="new-password"></label><button class="secondary" id="password-button" type="submit">Сменить пароль</button></form><label class="check"><input id="auto" type="checkbox"> Запускать сервер вместе с Windows</label><small>При смене IP-адреса обнови настройки. При включенном автозапуске адрес должен оставаться тем же.</small></div>
     </section>
-    <section id="logs" class="page" hidden><div class="panel"><div class="split"><div><h3>События OpenSSH</h3><p>Последние 40 записей системного журнала.</p></div><button id="load-logs" class="secondary">Обновить</button></div><div id="log-list" class="log-list">Нажми «Обновить».</div></div></section>
+    <section id="logs" class="page" hidden><div class="panel"><div class="split"><div><h3>События OpenSSH</h3><p>Последние 40 событий OpenSSH Admin, Operational и диспетчера служб Windows за сутки.</p></div><button id="load-logs" class="secondary">Обновить</button></div><div id="log-list" class="log-list">Нажми «Обновить».</div></div></section>
     <section id="help" class="page" hidden><div class="panel"><h3>Как подключиться</h3><ol><li>Подключи ПК кабелем Ethernet или по Wi-Fi к роутеру.</li><li>Установи профиль сети «Частная» только для доверенной домашней сети.</li><li>В настройках LanDock выбери сетевой адрес, порт и пароль.</li><li>Запусти сервер, затем открой SFTP-клиент на другом устройстве той же сети.</li><li>Укажи IP, порт, логин и пароль. Проверь отпечаток ключа сервера при первом подключении.</li></ol><p>Файлы находятся в управляемом каталоге files. Для доступа используй SFTP-клиент, например WinSCP или FileZilla. Не открывай порты на роутере.</p><p>Чтобы сервер работал постоянно, ПК должен быть включен и не спать.</p></div></section>
   </main>
 </body></html>

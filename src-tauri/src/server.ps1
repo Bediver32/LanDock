@@ -1,6 +1,5 @@
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-[Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $OutputEncoding = [Console]::OutputEncoding
 $root = Join-Path $env:ProgramData 'LanDock'
@@ -11,8 +10,6 @@ $share = Join-Path $root 'share'
 $files = Join-Path $share 'files'
 $sshdir = Join-Path $env:ProgramData 'ssh'
 $config = Join-Path $sshdir 'sshd_config'
-$sshbin = Join-Path $env:WINDIR 'System32\OpenSSH'
-$sshd = Join-Path $sshbin 'sshd.exe'
 $rule = 'LanDock-SFTP-Private'
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 function Require-Admin { if (!$admin) { throw 'Запустите LanDock от имени администратора.' } }
@@ -75,21 +72,63 @@ function Assert-Settings($p) {
     if ([string]$p.ip -notin @(Get-PrivateIPs | ForEach-Object {$_.ip})) { throw 'Выберите IPv4 действующей частной локальной сети.' }
     if ($p.mode -notin @('read','write')) { throw 'Неверный режим доступа.' }
 }
+# Only accept the registered service executable at supported system/MSI locations.
+function Get-ServerBinary {
+    $service = Get-CimInstance Win32_Service -Filter "Name='sshd'" -ErrorAction Stop
+    if (!$service) { throw 'Служба OpenSSH отсутствует.' }
+    $actual = [Environment]::ExpandEnvironmentVariables(([string]$service.PathName).Trim().Trim('"'))
+    $allowed = @((Join-Path $env:WINDIR 'System32\OpenSSH\sshd.exe'))
+    foreach ($dir in (@($env:ProgramFiles, $env:ProgramW6432) | Where-Object {$_} | Select-Object -Unique)) {
+        $allowed += Join-Path $dir 'OpenSSH\sshd.exe'
+        $allowed += Join-Path $dir 'OpenSSH-Win64\sshd.exe'
+    }
+    if ($actual -notin $allowed -or !(Test-Path -LiteralPath $actual -PathType Leaf)) {
+        throw 'Путь службы OpenSSH не поддерживается. Используйте компонент Windows или официальный MSI Win32-OpenSSH.'
+    }
+    Assert-Directory (Split-Path -Parent $actual)
+    if ((Get-Item -LiteralPath $actual -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Ссылка вместо sshd.exe не поддерживается.' }
+    $actual
+}
+function Set-PrivateFirewall($p, [string]$binary) {
+    Assert-Managed
+    Assert-Settings $p
+    # The MSI may recreate the built-in broad port-22 rule.
+    Get-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -ErrorAction SilentlyContinue | Disable-NetFirewallRule
+    if (Get-NetFirewallRule -Name $rule -ErrorAction SilentlyContinue) { Remove-NetFirewallRule -Name $rule }
+    New-NetFirewallRule -Name $rule -DisplayName 'LanDock SFTP (private LAN)' -Direction Inbound -Action Allow -Protocol TCP -LocalAddress ([string]$p.ip) -LocalPort ([int]$p.port) -RemoteAddress LocalSubnet -Profile Private -Program $binary | Out-Null
+}
+function Get-ServerEvents([int]$minutes = 1440) {
+    $since = (Get-Date).AddMinutes(-$minutes)
+    $events = @()
+    foreach ($channel in @('OpenSSH/Admin','OpenSSH/Operational')) {
+        $events += @(Get-WinEvent -FilterHashtable @{LogName=$channel;StartTime=$since} -MaxEvents 40 -ErrorAction SilentlyContinue)
+    }
+    $events += @(Get-WinEvent -FilterHashtable @{LogName='System';ProviderName='Service Control Manager';StartTime=$since} -MaxEvents 150 -ErrorAction SilentlyContinue | Where-Object {$_.Message -match 'OpenSSH|sshd'})
+    @($events | Sort-Object TimeCreated -Descending | Select-Object -First 40 @{n='time';e={$_.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss')}}, @{n='message';e={"[$($_.LogName) / $($_.Id)] $($_.Message)"}})
+}
 function Get-Status {
     $svc = Get-Service -Name sshd -ErrorAction SilentlyContinue
     $s = $null
     $managed = (Test-Path -LiteralPath $marker -PathType Leaf)
     if ($managed) { $s = Get-State }
     $fingerprint = ''
+    $binary = ''
+    $version = ''
+    if ($admin -and $managed -and $svc) {
+        try { $binary = Get-ServerBinary; $version = (Get-Item -LiteralPath $binary).VersionInfo.FileVersion } catch { $version = 'Не определена' }
+    }
     $pub = Join-Path $sshdir 'ssh_host_ed25519_key.pub'
-    if ($admin -and $managed -and (Test-Path -LiteralPath $pub)) { $fingerprint = (& (Join-Path $sshbin 'ssh-keygen.exe') -lf $pub 2>$null | Out-String).Trim() }
+    if ($binary -and (Test-Path -LiteralPath $pub)) {
+        $keygen = Join-Path (Split-Path -Parent $binary) 'ssh-keygen.exe'
+        if (Test-Path -LiteralPath $keygen) { $fingerprint = (& $keygen -lf $pub 2>$null | Out-String).Trim() }
+    }
     $auto = $false
     if ($svc) { $auto = ((Get-CimInstance Win32_Service -Filter "Name='sshd'").StartMode -eq 'Auto') }
     @{
         admin = $admin; installed = [bool]$svc; managed = [bool]$managed;
         configured = [bool]$s; running = [bool]($svc -and $svc.Status -eq 'Running');
         auto = $auto; settings = $s; addresses = @(Get-PrivateIPs);
-        account = $account; folder = $files; fingerprint = $fingerprint
+        account = $account; folder = $files; fingerprint = $fingerprint; serverBinary = $binary; serverVersion = $version
     }
 }
 function Write-Config($p) {
@@ -129,7 +168,8 @@ function Write-Config($p) {
     )
     $candidate = Join-Path $sshdir 'landock-candidate.conf'
     [IO.File]::WriteAllLines($candidate,[string[]]$lines,(New-Object Text.UTF8Encoding($false)))
-    $validation = & $sshd -t -f $candidate 2>&1
+    $binary = Get-ServerBinary
+    $validation = & $binary -t -f $candidate 2>&1
     if ($LASTEXITCODE -ne 0) { throw "OpenSSH отклонил конфигурацию: $($validation | Out-String)" }
     # Only LanDock-managed config and firewall rule may be changed.
     if ((Test-Path -LiteralPath $config) -and !(Test-Path (Join-Path $root 'original-sshd_config'))) {
@@ -137,13 +177,13 @@ function Write-Config($p) {
     }
     Copy-Item -LiteralPath $candidate -Destination $config -Force
     Remove-Item -LiteralPath $candidate -Force
-    if (Get-NetFirewallRule -Name $rule -ErrorAction SilentlyContinue) { Remove-NetFirewallRule -Name $rule }
-    New-NetFirewallRule -Name $rule -DisplayName 'LanDock SFTP (private LAN)' -Direction Inbound -Action Allow -Protocol TCP -LocalAddress ([string]$p.ip) -LocalPort ([int]$p.port) -RemoteAddress LocalSubnet -Profile Private -Program $sshd | Out-Null
+    Set-PrivateFirewall $p $binary
     $data = @{ip=[string]$p.ip;port=[int]$p.port;mode=[string]$p.mode;hash=(Get-FileHash -LiteralPath $config -Algorithm SHA256).Hash}
     [IO.File]::WriteAllText($stateFile,($data | ConvertTo-Json -Compress),(New-Object Text.UTF8Encoding($false)))
 }
 try {
-    $req = [Console]::In.ReadToEnd() | ConvertFrom-Json
+    $req = $global:LanDockRequest | ConvertFrom-Json
+    Remove-Variable -Name LanDockRequest -Scope Global -ErrorAction SilentlyContinue
     $p = $req.payload
     $result = $null
     switch ($req.action) {
@@ -173,7 +213,7 @@ try {
             # Windows creates a broad default port 22 rule; replace only the rule from this fresh install.
             Get-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -ErrorAction SilentlyContinue | Disable-NetFirewallRule
             if (!(Test-Path -LiteralPath $sshdir)) { New-Item -ItemType Directory -Path $sshdir | Out-Null }
-            $keygen = Join-Path $sshbin 'ssh-keygen.exe'
+            $keygen = Join-Path (Split-Path -Parent (Get-ServerBinary)) 'ssh-keygen.exe'
             $keyout = & $keygen -A 2>&1
             if ($LASTEXITCODE -ne 0) { throw "Не удалось создать ключи OpenSSH: $($keyout | Out-String)" }
             $secure = ConvertTo-SecureString ([string]$p.password) -AsPlainText -Force
@@ -195,8 +235,17 @@ try {
         'start' {
             $s = Assert-State
             Assert-Settings $s
-            Start-Service sshd
-            (Get-Service sshd).WaitForStatus('Running',[TimeSpan]::FromSeconds(20))
+            $binary = Get-ServerBinary
+            $validation = & $binary -t 2>&1
+            if ($LASTEXITCODE -ne 0) { throw "Ошибка конфигурации: $($validation | Out-String)" }
+            Set-PrivateFirewall $s $binary
+            try {
+                Start-Service sshd
+                (Get-Service sshd).WaitForStatus('Running',[TimeSpan]::FromSeconds(20))
+            } catch {
+                $details = @(Get-ServerEvents 10 | Select-Object -First 3 | ForEach-Object {$_.message}) -join "`n"
+                throw "Не удалось запустить OpenSSH ($binary). $($_.Exception.Message)`n$details"
+            }
             $result = Get-Status
         }
         'stop' {
@@ -215,13 +264,12 @@ try {
         'autostart' {
             $s = Assert-State
             if ($p.enabled -isnot [bool]) { throw 'Неверный параметр.' }
-            if ($p.enabled) { Assert-Settings $s; Set-Service sshd -StartupType Automatic } else { Set-Service sshd -StartupType Manual }
+            if ($p.enabled) { Assert-Settings $s; Set-PrivateFirewall $s (Get-ServerBinary); Set-Service sshd -StartupType Automatic } else { Set-Service sshd -StartupType Manual }
             $result = Get-Status
         }
         'logs' {
             $null = Assert-State
-            $events = @(Get-WinEvent -LogName 'OpenSSH/Operational' -MaxEvents 40 -ErrorAction SilentlyContinue | Select-Object @{n='time';e={$_.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss')}}, @{n='message';e={$_.Message}})
-            $result = $events
+            $result = @(Get-ServerEvents)
         }
         'open_folder' {
             $null = Assert-State

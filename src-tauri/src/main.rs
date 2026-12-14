@@ -16,11 +16,12 @@ async fn control(action: String, payload: Value) -> Result<Value, String> {
 #[cfg(target_os = "windows")]
 fn run(action: String, payload: Value) -> Result<Value, String> {
     use std::os::windows::process::CommandExt;
-    // The script is fixed at build time; untrusted fields travel only as JSON on stdin.
-    let script = include_str!("server.ps1").lines().map(str::trim).filter(|line| !line.starts_with('#')).collect::<Vec<_>>().join("\n");
-    let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    // Only the compiled-in script is decoded as code. JSON is read separately as data.
+    // Passing the script through stdin avoids Windows' command-line length limit.
+    let bootstrap = r#"[Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false); $line = [Console]::In.ReadLine(); $global:LanDockRequest = [Console]::In.ReadToEnd(); & ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($line))))"#;
+    let bytes: Vec<u8> = bootstrap.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let encoded = STANDARD.encode(bytes);
-    if encoded.len() > 31500 { return Err("Служебный скрипт превышает лимит Windows.".into()); }
+    let script = STANDARD.encode(include_str!("server.ps1").as_bytes());
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _guard = LOCK.lock().map_err(|_| "Блокировка операции недоступна")?;
     let windir = std::env::var_os("WINDIR").ok_or("WINDIR отсутствует")?;
@@ -33,6 +34,8 @@ fn run(action: String, payload: Value) -> Result<Value, String> {
     let request = serde_json::to_vec(&json!({"action":action,"payload":payload})).map_err(|e| e.to_string())?;
     {
         let mut input = child.stdin.take().ok_or("stdin недоступен")?;
+        input.write_all(script.as_bytes()).map_err(|e| e.to_string())?;
+        input.write_all(b"\n").map_err(|e| e.to_string())?;
         input.write_all(&request).map_err(|e| e.to_string())?;
     }
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
